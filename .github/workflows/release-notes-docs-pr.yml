@@ -46,11 +46,19 @@ jobs:
 
       - name: Resolve release tag and body
         id: release
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            tag="${{ github.event.inputs.tag }}"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            tag="$INPUT_TAG"
           else
-            tag="${{ github.event.release.tag_name }}"
+            tag="$RELEASE_TAG"
+          fi
+          if ! echo "$tag" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "Invalid tag format: $tag (expected vX.Y.Z)"
+            exit 1
           fi
           version="${tag#v}"
           releaseDate=$(grep -m1 "^## \[${version}\]" CHANGELOG.md | \
