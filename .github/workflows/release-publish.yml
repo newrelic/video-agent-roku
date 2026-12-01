@@ -1,0 +1,124 @@
+name: Release Publish
+
+# Stage 2: Triggered on every push to master.
+# If package.json version differs from the latest git tag, creates the tag
+# and triggers s3-upload.yml to build, attest and publish to S3.
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish (leave empty to auto-detect from package.json)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: release-publish
+  cancel-in-progress: false
+
+jobs:
+  check-release:
+    name: Check if New Release
+    runs-on: ubuntu-latest
+    outputs:
+      should-publish: ${{ steps.check.outputs.should-publish }}
+      version: ${{ steps.check.outputs.version }}
+    if: |
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+       !contains(github.event.head_commit.message, '[skip ci]') &&
+       !startsWith(github.event.head_commit.message, 'chore(release):'))
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Fetch all tags
+        run: git fetch --tags --force
+
+      - name: Check for new version
+        id: check
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [ -n "$INPUT_VERSION" ]; then
+            if ! echo "$INPUT_VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?(\+[a-zA-Z0-9.]+)?$'; then
+              echo "Invalid version format: $INPUT_VERSION (expected X.Y.Z)"
+              exit 1
+            fi
+            VERSION="$INPUT_VERSION"
+          else
+            VERSION=$(jq -r '.version' package.json)
+          fi
+
+          LATEST_TAG=$(git tag --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 | sed 's/^v//')
+
+          echo "Package version : $VERSION"
+          echo "Latest git tag  : ${LATEST_TAG:-none}"
+
+          if [ "$VERSION" != "$LATEST_TAG" ]; then
+            echo "should-publish=true" >> $GITHUB_OUTPUT
+            echo "New release detected: $VERSION (latest tag: ${LATEST_TAG:-none})"
+          else
+            echo "should-publish=false" >> $GITHUB_OUTPUT
+            echo "No new release: $VERSION already tagged"
+          fi
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+  create-tag-and-publish:
+    name: Tag and Publish
+    needs: check-release
+    if: needs.check-release.outputs.should-publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Fetch all tags
+        run: git fetch --tags --force
+
+      - name: Setup git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Create git tag
+        run: |
+          VERSION="${{ needs.check-release.outputs.version }}"
+          TAG="v$VERSION"
+
+          if git tag -l "$TAG" | grep -q "^$TAG$"; then
+            echo "Tag $TAG already exists — skipping creation"
+          else
+            git tag -a "$TAG" -m "Release $TAG"
+            git push origin "$TAG"
+            echo "Created and pushed tag $TAG"
+          fi
+
+      - name: Trigger S3 Upload and Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run s3-upload.yml --ref master
+          echo "Triggered s3-upload.yml — build, attest and publish will complete there"
+
+      - name: Summary
+        run: |
+          VERSION="${{ needs.check-release.outputs.version }}"
+          echo "## Tag Created" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Version**: v$VERSION" >> $GITHUB_STEP_SUMMARY
+          echo "**Tag**: v$VERSION" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Build, attestation and S3 publish will complete via \`s3-upload.yml\`." >> $GITHUB_STEP_SUMMARY
