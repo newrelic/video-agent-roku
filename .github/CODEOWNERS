@@ -1,0 +1,7 @@
+# Changes to CI workflows, build tooling and dependency manifests must be
+# reviewed by the owning team before merging.
+.github/              @newrelic/vertsol
+deploy.sh             @newrelic/vertsol
+manifest              @newrelic/vertsol
+package.json          @newrelic/vertsol
+commitlint.config.js  @newrelic/vertsol
