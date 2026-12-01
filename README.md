@@ -1111,6 +1111,37 @@ If the issue has been confirmed as a bug or is a feature request, please file a 
 - [New Relic Technical Support](https://support.newrelic.com): 24/7/365 ticketed support. Read more about our [Technical Support Offerings](https://docs.newrelic.com/docs/licenses/license-information/general-usage-licenses/support-plan)
 - [Community Forum Thread](https://discuss.newrelic.com/t/new-relic-open-source-roku-agent/97802)
 
+## Verifying release integrity
+
+Every release attaches an `integrity-manifest.json` to its [GitHub Release](https://github.com/newrelic/video-agent-roku/releases) page containing SHA-384 and SHA-256 digests of the published zip files.
+
+### Manual hash verification
+
+```bash
+VERSION="X.Y.Z"
+
+# Download the zip and manifest
+curl -O https://download.newrelic.com/media-agents/roku/video-agent-roku-${VERSION}.zip
+curl -L -O https://github.com/newrelic/video-agent-roku/releases/download/v${VERSION}/integrity-manifest.json
+
+# Verify SHA-384 matches the manifest
+EXPECTED=$(jq -r --arg v "video-agent-roku-${VERSION}.zip" '.files[$v].sha384' integrity-manifest.json | sed 's/^sha384-//')
+ACTUAL=$(openssl dgst -sha384 -binary video-agent-roku-${VERSION}.zip | openssl base64 -A)
+[ "$EXPECTED" = "$ACTUAL" ] && echo "✓ Integrity verified" || echo "✗ MISMATCH — file may be tampered"
+```
+
+### Sigstore attestation
+
+For releases published via GitHub Actions, verify the build provenance using the [GitHub CLI](https://cli.github.com):
+
+```bash
+gh attestation verify video-agent-roku-X.Y.Z.zip --repo newrelic/video-agent-roku
+```
+
+This confirms the zip was built by the official release workflow and has not been tampered with after publishing.
+
+---
+
 ## Contribute
 
 We encourage your contributions to improve the Roku Agent! Keep in mind that when you submit your pull request, you'll need to sign the CLA via the click-through using CLA-Assistant. You only have to sign the CLA one time per project.
