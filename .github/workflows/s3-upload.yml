@@ -1,10 +1,7 @@
 name: Build and Publish to S3
 
 on:
-  pull_request:
-    types: [closed]
-    branches:
-      - master
+  workflow_dispatch:  # triggered by release-publish.yml after tag creation
 
 permissions:
   contents: write      # create GitHub Release
@@ -14,8 +11,6 @@ permissions:
 jobs:
   # Build the New Relic Agent zip file and generate integrity manifest
   build:
-    # Only run if PR was merged (not just closed)
-    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
