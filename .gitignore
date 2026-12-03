@@ -6,4 +6,3 @@ source/testFramework/
 node_modules/
 .idea/
 .husky/_/
-package-lock.json
