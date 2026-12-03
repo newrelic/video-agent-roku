@@ -30,10 +30,21 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24.x'
+      - name: Checkout video-core-js scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: newrelic/video-core-js
+          path: .video-core-js
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
       - name: Verify S3 assets against release manifests
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node .github/scripts/cdn-integrity-monitor.mjs --repo "$GITHUB_REPOSITORY" --releases 5
+        run: |
+          node .video-core-js/.github/scripts/cdn-integrity-monitor.mjs \
+            --repo "$GITHUB_REPOSITORY" \
+            --s3-base "https://download.newrelic.com/media-agents/roku" \
+            --releases 5
 
   notify:
     name: Notify on integrity failure
