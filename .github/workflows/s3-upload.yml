@@ -1,20 +1,16 @@
 name: Build and Publish to S3
 
 on:
-  pull_request:
-    types: [closed]
-    branches:
-      - master
+  workflow_dispatch:  # triggered by release-publish.yml after tag creation
 
 permissions:
-  contents: read
-  id-token: write  # OIDC token for AWS role assumption
+  contents: write      # create GitHub Release
+  id-token: write      # OIDC for S3 + Sigstore attestation
+  attestations: write  # actions/attest-build-provenance
 
 jobs:
-  # Build the New Relic Agent zip file
+  # Build the New Relic Agent zip file and generate integrity manifest
   build:
-    # Only run if PR was merged (not just closed)
-    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -95,25 +91,113 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "Package version: ${version}"
 
-      - name: Upload artifact for publishing
+      - name: Generate integrity manifest
+        id: manifest
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          SHA384=$(openssl dgst -sha384 -binary out/NewRelicAgent.zip | openssl base64 -A)
+          SHA256=$(sha256sum out/NewRelicAgent.zip | cut -d' ' -f1)
+          mkdir -p "$RUNNER_TEMP/integrity"
+
+          cat > "$RUNNER_TEMP/integrity/integrity-manifest.json" << MANIFEST_EOF
+          {
+            "version": "${VERSION}",
+            "files": {
+              "video-agent-roku-${VERSION}.zip": {
+                "sha256": "${SHA256}",
+                "sha384": "sha384-${SHA384}"
+              },
+              "video-agent-roku-latest.zip": {
+                "sha256": "${SHA256}",
+                "sha384": "sha384-${SHA384}"
+              }
+            }
+          }
+          MANIFEST_EOF
+
+          printf '%s  video-agent-roku-%s.zip\n' "${SHA256}" "${VERSION}" > "$RUNNER_TEMP/integrity/SHA256SUMS"
+          printf '%s  video-agent-roku-latest.zip\n' "${SHA256}" >> "$RUNNER_TEMP/integrity/SHA256SUMS"
+
+          echo "Generated integrity manifest for v${VERSION}"
+          cat "$RUNNER_TEMP/integrity/integrity-manifest.json"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/integrity/SHA256SUMS
+
+      - name: Attest manifest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/integrity/integrity-manifest.json
+
+      - name: Upload zip artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newrelic-agent
           path: out/NewRelicAgent.zip
           retention-days: 1
 
-  # Upload to S3 directly
+      - name: Upload integrity artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integrity-files
+          path: ${{ runner.temp }}/integrity/
+          retention-days: 1
+
+  # Upload to S3 and publish GitHub Release
   publish:
     needs: build
     runs-on: ubuntu-latest
     environment: s3-publish
 
     steps:
-      - name: Download build artifact
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download zip artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: newrelic-agent
           path: out
+
+      - name: Download integrity artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: integrity-files
+          path: integrity
+
+      - name: Create GitHub Release (draft)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ needs.build.outputs.version }}"
+          TAG="v${VERSION}"
+
+          body=$(awk -v ver="${VERSION}" '
+            found && /^## +\[|^# / { exit }
+            found { print }
+            $0 ~ ("^## +\\[" ver "\\]") { found=1 }
+          ' CHANGELOG.md | sed -E 's/ *\(\[[0-9a-f]{6,40}\]\([^)]*\)\) *$//')
+          body=$(printf '%s' "${body}" | sed '/[^[:space:]]/,$!d' | sed -e :a -e '/^[[:space:]]*$/{$d;N;ba}')
+          if [[ -z "${body}" ]]; then
+            body="_No new features, improvements, or bug fixes for this release._"
+          fi
+
+          gh release create "$TAG" \
+            --draft \
+            --title "Release $TAG" \
+            --notes "${body}" \
+            --verify-tag
+          echo "Created draft release $TAG"
+
+      - name: Upload integrity manifest to draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${{ needs.build.outputs.version }}"
+          gh release upload "$TAG" integrity/integrity-manifest.json
+          echo "Uploaded integrity-manifest.json to draft release $TAG"
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
@@ -126,19 +210,61 @@ jobs:
           version="${{ needs.build.outputs.version }}"
           latestKey="media-agents/roku/video-agent-roku-latest.zip"
           versionedKey="media-agents/roku/video-agent-roku-${version}.zip"
-
           S3_BUCKET="nr-downloads-main"
-
-          echo "Uploading video-agent-roku-latest.zip to S3..."
-          aws s3 cp out/NewRelicAgent.zip \
-            "s3://${S3_BUCKET}/${latestKey}" \
-            --content-type application/zip
 
           echo "Uploading video-agent-roku-${version}.zip to S3..."
           aws s3 cp out/NewRelicAgent.zip \
             "s3://${S3_BUCKET}/${versionedKey}" \
             --content-type application/zip
 
+          echo "Uploading video-agent-roku-latest.zip to S3..."
+          aws s3 cp out/NewRelicAgent.zip \
+            "s3://${S3_BUCKET}/${latestKey}" \
+            --content-type application/zip
+
           echo "✓ Upload complete!"
-          echo "S3 Location: s3://${S3_BUCKET}/${latestKey}"
           echo "S3 Location: s3://${S3_BUCKET}/${versionedKey}"
+          echo "S3 Location: s3://${S3_BUCKET}/${latestKey}"
+
+      - name: Verify S3 assets against manifest
+        run: |
+          version="${{ needs.build.outputs.version }}"
+          S3_BUCKET="nr-downloads-main"
+          FAILURES=0
+
+          for KEY in "video-agent-roku-${version}.zip" "video-agent-roku-latest.zip"; do
+            EXPECTED_SHA384=$(jq -r --arg k "$KEY" '.files[$k].sha384' integrity/integrity-manifest.json)
+            aws s3 cp "s3://${S3_BUCKET}/media-agents/roku/${KEY}" "/tmp/${KEY}" --quiet
+            ACTUAL_SHA384="sha384-$(openssl dgst -sha384 -binary "/tmp/${KEY}" | openssl base64 -A)"
+            if [ "$ACTUAL_SHA384" = "$EXPECTED_SHA384" ]; then
+              echo "  ✓ ${KEY}"
+            else
+              echo "  ✗ MISMATCH: ${KEY}"
+              FAILURES=$((FAILURES+1))
+            fi
+          done
+
+          if [ "$FAILURES" -gt 0 ]; then
+            echo "::error::${FAILURES} S3 file(s) failed integrity verification"
+            exit 1
+          fi
+          echo "All S3 assets verified ✓"
+
+      - name: Publish GitHub Release (immutable)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${{ needs.build.outputs.version }}"
+          gh release edit "$TAG" --draft=false
+          echo "Published release $TAG — now immutable"
+
+      - name: Summary
+        run: |
+          VERSION="${{ needs.build.outputs.version }}"
+          echo "## ✅ Publish Complete" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "- **Version**: v${VERSION}" >> $GITHUB_STEP_SUMMARY
+          echo "- **GitHub Release**: [v${VERSION}](https://github.com/${{ github.repository }}/releases/tag/v${VERSION})" >> $GITHUB_STEP_SUMMARY
+          echo "- **S3**: \`media-agents/roku/video-agent-roku-${VERSION}.zip\`" >> $GITHUB_STEP_SUMMARY
+          echo "- **Manifest**: \`integrity-manifest.json\` attached to release ✓" >> $GITHUB_STEP_SUMMARY
+          echo "- **Attestation**: Sigstore provenance recorded ✓" >> $GITHUB_STEP_SUMMARY
