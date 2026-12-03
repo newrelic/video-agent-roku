@@ -7,6 +7,7 @@ permissions:
   contents: write      # create GitHub Release
   id-token: write      # OIDC for S3 + Sigstore attestation
   attestations: write  # actions/attest-build-provenance
+  actions: write       # dispatch release-notes-docs-pr.yml after publish
 
 jobs:
   # Build the New Relic Agent zip file and generate integrity manifest
@@ -257,6 +258,22 @@ jobs:
           TAG="v${{ needs.build.outputs.version }}"
           gh release edit "$TAG" --draft=false
           echo "Published release $TAG — now immutable"
+
+      # Releases published with GITHUB_TOKEN do not fire `release: published`,
+      # so dispatch the docs workflow explicitly.
+      - name: Trigger release notes docs PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${{ needs.build.outputs.version }}"
+          if gh workflow view release-notes-docs-pr.yml --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh workflow run release-notes-docs-pr.yml --repo "$GITHUB_REPOSITORY" --ref master \
+              --field tag="$TAG" --field dry_run=false \
+              && echo "Triggered release-notes-docs-pr.yml for $TAG" \
+              || echo "::warning::Failed to trigger release-notes-docs-pr.yml for $TAG"
+          else
+            echo "No release-notes-docs-pr.yml found, skipping"
+          fi
 
       - name: Summary
         run: |
