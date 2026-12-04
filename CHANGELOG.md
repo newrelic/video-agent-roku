@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [4.3.1] - 2026-12-04
+
+- **fix: report contentRenditionHeight/Width from streamingSegment**
+
 ## [4.3.0] - 2026-10-27
 
 ### Added
