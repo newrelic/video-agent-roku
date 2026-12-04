@@ -167,7 +167,7 @@ jobs:
             # Verify files were updated and commit them
             if [ -n "$(git status --porcelain)" ]; then
               # Stage only the files semantic-release is expected to update.
-              git add package.json package-lock.json CHANGELOG.md
+              git add package.json package-lock.json CHANGELOG.md components/NewRelicAgent/NRAgent.xml
 
               # Commit the changes
               git commit -m "chore(release): v$VERSION - Automated version bump and changelog update"
