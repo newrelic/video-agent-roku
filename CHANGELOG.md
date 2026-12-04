@@ -1,20 +1,10 @@
-## <small>4.3.1 (2026-12-04)</small>
-- **fix: downgrade @commitlint to 19.x to fix npm ci Invalid Version error**
-- **fix: Remove unrequired dependency**
-- **fix: report contentRenditionHeight/Width from streamingSegment (NR-649243)**
-- **fix: update @commitlint to 21.x to fix npm ci Invalid Version error**
-- **chore: add cdn integrity monitor (#158)**
-- **chore: Add codeowners (#154)**
-- **chore: add release integrity verification steps to README (#162)**
-- **chore: pin GitHub Actions to commit SHAs and add Dependabot (#155)**
-- **chore: release hardening - code owners, attestation etc**
-- **chore: replace static aws credentials with OIDC (#157)**
-- **chore: Update Changelog.md file**
-- **chore: bump actions/create-github-app-token (#159)**
-
 # CHANGELOG
 
 All notable changes to this project will be documented in this file.
+
+## [4.3.1] - 2026-12-04
+
+- **fix: report contentRenditionHeight/Width from streamingSegment**
 
 ## [4.3.0] - 2026-10-27
 
