@@ -1888,6 +1888,14 @@ function nrExtractAdBitrate(ad as Object) as Integer
     
     
     
+    ' Method 0: Rendition bitrate of the segment being played (same source as contentBitrate).
+    ' SSAI ads are stitched into the content stream, so this is the ad's actual bitrate.
+    segmentBitrate = nrGetPlayingSegmentBitrate()
+    if segmentBitrate > 0
+        nrLog(["DEBUG: Returning streaming segment bitrate (bps) = ", segmentBitrate])
+        return segmentBitrate
+    end if
+
     ' Method 1: Calculate dynamic bitrate from video node streaming data (similar to webkit approach)
     nrLog("DEBUG: Trying method 1 - dynamic bitrate calculation")
     dynamicBitrate = nrCalculateAdBitrate()
@@ -2051,6 +2059,20 @@ function nrExtractAdBitrate(ad as Object) as Integer
     
     nrLog("DEBUG: No bitrate found - returning 0")
     return 0  ' No bitrate found - only use truly dynamic methods, not hardcoded estimates
+end function
+
+function nrGetPlayingSegmentBitrate() as Integer
+    ' Bitrate (bps) of the playing rendition: prefer segBitrateBps, fallback to streamBitrate
+    if m.nrVideoObject = invalid then return 0
+    seg = m.nrVideoObject.streamingSegment
+    if seg <> invalid and seg["segBitrateBps"] <> invalid and seg["segBitrateBps"] > 0
+        return seg["segBitrateBps"]
+    end if
+    info = m.nrVideoObject.streamInfo
+    if info <> invalid and info["streamBitrate"] <> invalid and info["streamBitrate"] > 0
+        return info["streamBitrate"]
+    end if
+    return 0
 end function
 
 function nrCalculateAdBitrate() as Integer
