@@ -16,6 +16,7 @@ Function TestSuite__Main() as Object
     this.addTest("RAFTracker", TestCase__Main_RAFTracker)
     this.addTest("NoErrorAttributesOnNonErrorEvents", TestCase__Main_NoErrorAttributesOnNonErrorEvents)
     this.addTest("RenditionFromStreamingSegment", TestCase__Main_RenditionFromStreamingSegment)
+    this.addTest("QoeCarriesContentIsLive", TestCase__Main_QoeCarriesContentIsLive)
 
     return this
 End Function
@@ -262,4 +263,34 @@ Function TestCase__Main_RenditionFromStreamingSegment() as String
         m.assertInvalid(none[0].contentRenditionHeight)
         m.assertInvalid(none[0].contentRenditionWidth)
     ])
+End Function
+
+' NR-663917: QOE_AGGREGATE must carry contentIsLive through the QoE context
+' whitelist, so Live/VOD filters work on QoE data.
+Function TestCase__Main_QoeCarriesContentIsLive() as String
+    print "Checking QOE_AGGREGATE carries contentIsLive..."
+
+    m.videoObject.content.live = true
+    Video_Tracking_SetUp(m)
+    m.nr.callFunc("nrGenerateQoeEvent", true)
+    live = QoeEventFrom(m.nr.callFunc("nrExtractAllSamples", "event"))
+
+    m.videoObject.content.live = false
+    Video_Tracking_SetUp(m)
+    m.nr.callFunc("nrGenerateQoeEvent", true)
+    vod = QoeEventFrom(m.nr.callFunc("nrExtractAllSamples", "event"))
+
+    return multiAssert([
+        m.assertNotInvalid(live)
+        m.assertEqual(live.contentIsLive, true)
+        m.assertNotInvalid(vod)
+        m.assertInvalid(vod.contentIsLive)
+    ])
+End Function
+
+Function QoeEventFrom(events as Object) as Dynamic
+    for each ev in events
+        if ev.actionName = "QOE_AGGREGATE" then return ev
+    end for
+    return invalid
 End Function

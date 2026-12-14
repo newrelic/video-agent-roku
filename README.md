@@ -580,6 +580,12 @@ nrForceHarvestLogs(m.nr)
 
 ### Live Stream Configuration
 
+Roku does not detect live streams, so set `live = true` on the `ContentNode` for live content. `contentIsLive` is only reported (as `true`) when it is set:
+
+```brightscript
+videoContent.live = true
+```
+
 For live content, keep the harvest time at the minimum (60s) for timely data delivery:
 
 ```brightscript
