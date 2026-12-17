@@ -926,6 +926,7 @@ function nrGetQoeContextWhitelist() as Object
     whitelist = [
         "contentDuration",
         "contentId",
+        "contentIsLive",
         "contentIsMuted",
         "contentIsFullscreen",
         "contentPlayhead",
@@ -1779,8 +1780,9 @@ function nrAddVideoAttributes(ev as Object) as Object
     ev.AddReplace("contentPlayhead", m.nrVideoObject.position * 1000)
     ev.AddReplace("contentIsMuted", m.nrVideoObject.mute)
     ev.AddReplace("contentIsFullscreen","true")
-    if m.nrVideoObject.content <> invalid and m.nrVideoObject.content.live <> invalid
-        ev.AddReplace("contentIsLive", m.nrVideoObject.content.live)
+    ' content.live defaults to false and Roku never sets it, so only report true
+    if m.nrVideoObject.content <> invalid and m.nrVideoObject.content.live = true
+        ev.AddReplace("contentIsLive", true)
     end if
     streamUrl = nrGenerateStreamUrl()
     ev.AddReplace("contentSrc", streamUrl)
