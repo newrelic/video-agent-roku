@@ -14,8 +14,11 @@ Function TestSuite__Main() as Object
     this.addTest("VideoEvents", TestCase__Main_VideoEvents)
     this.addTest("TimeSinceAttributes", TestCase__Main_TimeSinceAttributes)
     this.addTest("RAFTracker", TestCase__Main_RAFTracker)
+    this.addTest("SingleContentEndAfterStop", TestCase__Main_SingleContentEndAfterStop)
+    this.addTest("SeekClosesOpenAd", TestCase__Main_SeekClosesOpenAd)
     this.addTest("NoErrorAttributesOnNonErrorEvents", TestCase__Main_NoErrorAttributesOnNonErrorEvents)
     this.addTest("RenditionFromStreamingSegment", TestCase__Main_RenditionFromStreamingSegment)
+    this.addTest("QoeCarriesContentIsLive", TestCase__Main_QoeCarriesContentIsLive)
 
     return this
 End Function
@@ -262,4 +265,96 @@ Function TestCase__Main_RenditionFromStreamingSegment() as String
         m.assertInvalid(none[0].contentRenditionHeight)
         m.assertInvalid(none[0].contentRenditionWidth)
     ])
+End Function
+
+' NR-663917: QOE_AGGREGATE must carry contentIsLive through the QoE context
+' whitelist, so Live/VOD filters work on QoE data.
+Function TestCase__Main_QoeCarriesContentIsLive() as String
+    print "Checking QOE_AGGREGATE carries contentIsLive..."
+
+    m.videoObject.content.live = true
+    Video_Tracking_SetUp(m)
+    m.nr.callFunc("nrGenerateQoeEvent", true)
+    live = QoeEventFrom(m.nr.callFunc("nrExtractAllSamples", "event"))
+
+    m.videoObject.content.live = false
+    Video_Tracking_SetUp(m)
+    m.nr.callFunc("nrGenerateQoeEvent", true)
+    vod = QoeEventFrom(m.nr.callFunc("nrExtractAllSamples", "event"))
+
+    return multiAssert([
+        m.assertNotInvalid(live)
+        m.assertEqual(live.contentIsLive, true)
+        m.assertNotInvalid(vod)
+        m.assertInvalid(vod.contentIsLive)
+    ])
+End Function
+
+Function QoeEventFrom(events as Object) as Dynamic
+    for each ev in events
+        if ev.actionName = "QOE_AGGREGATE" then return ev
+    end for
+    return invalid
+End Function
+
+' "finished" followed by "stopped" (app stops the video after the end) must close the view only once.
+Function TestCase__Main_SingleContentEndAfterStop() as String
+    print "Checking a single CONTENT_END after finished + stopped..."
+
+    Video_Tracking_SetUp(m)
+
+    m.videoObject.callFunc("startBuffering")
+    m.videoObject.callFunc("startPlayback")
+    m.videoObject.callFunc("endPlayback")
+    m.videoObject.callFunc("stopPlayback")
+
+    events = m.nr.callFunc("nrExtractAllSamples", "event")
+    ends = 0
+    for each ev in events
+        if ev.actionName = "CONTENT_END" then ends = ends + 1
+    end for
+
+    return m.assertEqual(ends, 1)
+End Function
+
+' A seek abandons the open ad: AD_END and AD_BREAK_END are sent with CONTENT_SEEK_START, and the
+' late Complete / PodComplete from the ad adapter are ignored.
+Function TestCase__Main_SeekClosesOpenAd() as String
+    print "Checking a seek closes the open ad..."
+
+    Video_Tracking_SetUp(m)
+
+    ctx = { "rendersequence": "midroll", "duration": 10 }
+    m.videoObject.callFunc("startBuffering")
+    m.videoObject.callFunc("startPlayback")
+    nrTrackRAF(m.nr, "PodStart", ctx)
+    nrTrackRAF(m.nr, "Impression", ctx)
+    nrTrackRAF(m.nr, "Start", ctx)
+    m.videoObject.seek = 90
+
+    names = []
+    for each ev in m.nr.callFunc("nrExtractAllSamples", "event")
+        names.Push(ev.actionName)
+    end for
+    closedBySeek = CountOf(names, "AD_END") + CountOf(names, "AD_BREAK_END")
+
+    nrTrackRAF(m.nr, "Complete", ctx)
+    nrTrackRAF(m.nr, "PodComplete", ctx)
+    lateEvents = m.nr.callFunc("nrExtractAllSamples", "event")
+
+    return multiAssert([
+        m.assertEqual(CountOf(names, "CONTENT_SEEK_START"), 1)
+        m.assertEqual(CountOf(names, "AD_END"), 1)
+        m.assertEqual(CountOf(names, "AD_BREAK_END"), 1)
+        m.assertEqual(closedBySeek, 2)
+        m.assertArrayCount(lateEvents, 0)
+    ])
+End Function
+
+Function CountOf(items as Object, value as String) as Integer
+    total = 0
+    for each item in items
+        if item = value then total = total + 1
+    end for
+    return total
 End Function
